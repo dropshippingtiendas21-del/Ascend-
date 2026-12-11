@@ -1,0 +1,129 @@
+
+name: ASCEND - Generar APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Compilar aplicación ASCEND
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      # 1. Descargar repositorio
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      # 2. Configurar Java
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 3. Localizar y descomprimir ZIP
+      - name: Preparar proyecto ASCEND
+        shell: bash
+        run: |
+          set -e
+
+          mapfile -t ZIPS < <(
+            find . -maxdepth 1 -type f -iname "*.zip" | sort
+          )
+
+          if [ "${#ZIPS[@]}" -ne 1 ]; then
+            echo "ERROR: Se esperaba exactamente un ZIP."
+            echo "ZIP encontrados: ${#ZIPS[@]}"
+            exit 1
+          fi
+
+          mkdir -p source
+          unzip -q "${ZIPS[0]}" -d source
+
+          SETTINGS_FILE=$(find source -type f \
+            -name "settings.gradle.kts" \
+            -not -path "*/.gradle/*" | head -n 1)
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: No se encontró settings.gradle.kts"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+
+          if [ ! -f "$PROJECT_DIR/build.gradle.kts" ]; then
+            echo "ERROR: Falta build.gradle.kts"
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERROR: No se encontró el módulo Android app"
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/app/ascend.keystore" ]; then
+            echo "ERROR: No se encontró la firma ASCEND"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "Proyecto encontrado:"
+          echo "$PROJECT_DIR"
+
+      # 4. Configurar Android SDK
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+
+      # 5. Instalar Gradle compatible
+      - name: Configurar Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      # 6. Compilar APK
+      - name: Compilar APK ASCEND
+        shell: bash
+        run: |
+          set -e
+
+          gradle \
+            --no-daemon \
+            --stacktrace \
+            -p "$PROJECT_DIR" \
+            assembleDebug
+
+      # 7. Comprobar APK
+      - name: Verificar APK
+        shell: bash
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: No se generó la APK"
+            exit 1
+          fi
+
+          mkdir -p output
+          cp "$APK" output/ASCEND.apk
+
+          echo "APK generada correctamente:"
+          ls -lh output/ASCEND.apk
+
+      # 8. Publicar APK para descargar
+      - name: Subir APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASCEND-APK
+          path: output/ASCEND.apk
+          if-no-files-found: error
+          retention-days: 14
