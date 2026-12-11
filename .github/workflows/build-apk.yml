@@ -1,0 +1,81 @@
+
+name: Compilar APK ASCEND
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    name: Compilar APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Preparar archivos de ASCEND
+        run: |
+          mkdir -p www
+
+          if [ -f "assets/index.html" ]; then
+            cp -R assets/. www/
+          elif [ -f "ASCEND_ALL_WIDGETS/assets/index.html" ]; then
+            cp -R ASCEND_ALL_WIDGETS/assets/. www/
+          elif [ -f "index.html" ]; then
+            cp index.html www/
+          else
+            echo "ERROR: No se encontró index.html"
+            exit 1
+          fi
+
+      - name: Instalar Capacitor
+        run: |
+          npm init -y
+          npm install @capacitor/core@7 @capacitor/android@7
+          npm install --save-dev @capacitor/cli@7
+
+      - name: Configurar aplicación
+        run: |
+          cat > capacitor.config.json <<'EOF'
+          {
+            "appId": "com.ascend.app",
+            "appName": "ASCEND",
+            "webDir": "www"
+          }
+          EOF
+
+      - name: Crear proyecto Android
+        run: npx cap add android
+
+      - name: Sincronizar aplicación
+        run: npx cap sync android
+
+      - name: Compilar APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Guardar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASCEND-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
